@@ -1,632 +1,673 @@
-# frozen_string_literal: true
-
 # BigBlueButton open source conferencing system - http://www.bigbluebutton.org/.
 #
-# Copyright (c) 2018 BigBlueButton Inc. and by respective authors (see below).
+# Copyright (c) 2022 BigBlueButton Inc. and by respective authors (see below).
 #
 # This program is free software; you can redistribute it and/or modify it under the
 # terms of the GNU Lesser General Public License as published by the Free Software
 # Foundation; either version 3.0 of the License, or (at your option) any later
 # version.
 #
-# BigBlueButton is distributed in the hope that it will be useful, but WITHOUT ANY
+# Greenlight is distributed in the hope that it will be useful, but WITHOUT ANY
 # WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 # PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
 #
 # You should have received a copy of the GNU Lesser General Public License along
-# with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
+# with Greenlight; if not, see <http://www.gnu.org/licenses/>.
 
-require "rails_helper"
+# frozen_string_literal: true
 
-def random_valid_user_params
-  pass = Faker::Internet.password(min_length: 8)
-  {
-    user: {
-      name: Faker::Name.first_name,
-      email: Faker::Internet.email,
-      password: pass,
-      password_confirmation: pass,
-      accepted_terms: true,
-      email_verified: true,
-    },
-  }
-end
+require 'rails_helper'
 
-describe UsersController, type: :controller do
-  let(:invalid_params) do
-    {
-      user: {
-        name: "Invalid",
-        email: "example.com",
-        password: "pass",
-        password_confirmation: "invalid",
-        accepted_terms: false,
-        email_verified: false,
-      },
-    }
+RSpec.describe Api::V1::UsersController, type: :controller do
+  let(:user) { create(:user) }
+  let(:user_with_manage_users_permission) { create(:user, :with_manage_users_permission) }
+  let(:fake_setting_getter) { instance_double(SettingGetter) }
+
+  before do
+    ENV['SMTP_SERVER'] = 'test.com'
+    allow(controller).to receive(:external_auth?).and_return(false)
+    request.headers['ACCEPT'] = 'application/json'
   end
 
-  describe "GET #edit" do
-    it "renders the edit template" do
-      user = create(:user)
-
-      @request.session[:user_id] = user.id
-
-      get :edit, params: { user_uid: user.uid }
-
-      expect(response).to render_template(:edit)
+  describe '#create' do
+    let(:user_params) do
+      {
+        user: {
+          name: Faker::Name.name,
+          email: Faker::Internet.email,
+          password: 'Password123+',
+          language: 'en'
+        }
+      }
     end
 
-    it "does not allow you to edit other users if you're not an admin" do
-      user = create(:user)
-      user2 = create(:user)
+    before do
+      create(:role, name: 'User') # Needed for admin#create
+      clear_enqueued_jobs
+      allow(SettingGetter).to receive(:new).and_call_original
+      allow(SettingGetter).to receive(:new).with(setting_name: 'DefaultRole', provider: 'greenlight').and_return(fake_setting_getter)
+      allow(fake_setting_getter).to receive(:call).and_return('User')
 
-      @request.session[:user_id] = user.id
-
-      get :edit, params: { user_uid: user2.uid }
-
-      expect(response).to redirect_to(root_path)
+      reg_method = instance_double(SettingGetter) # TODO: - ahmad: Completely refactor how setting getter can be mocked
+      allow(SettingGetter).to receive(:new).with(setting_name: 'RegistrationMethod', provider: 'greenlight').and_return(reg_method)
+      allow(reg_method).to receive(:call).and_return(SiteSetting::REGISTRATION_METHODS[:open])
     end
 
-    it "allows admins to edit other users" do
-      allow(Rails.configuration).to receive(:loadbalanced_configuration).and_return(true)
-      allow_any_instance_of(User).to receive(:greenlight_account?).and_return(true)
-      allow_any_instance_of(ApplicationController).to receive(:set_user_domain).and_return("provider1")
-      controller.instance_variable_set(:@user_domain, "provider1")
+    context 'valid user params' do
+      it 'creates a user account for valid params' do
+        expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
 
-      user = create(:user, provider: "provider1")
-      user.set_role :admin
-      user2 = create(:user, provider: "provider1")
-
-      @request.session[:user_id] = user.id
-
-      get :edit, params: { user_uid: user2.uid }
-
-      expect(response).to render_template(:edit)
-    end
-
-    it "redirect to root if user isn't signed in" do
-      user = create(:user)
-
-      get :edit, params: { user_uid: user }
-      expect(response).to redirect_to(root_path)
-    end
-  end
-
-  describe "POST #create" do
-    context "allow greenlight accounts" do
-      before { allow(Rails.configuration).to receive(:allow_user_signup).and_return(true) }
-      before { allow(Rails.configuration).to receive(:enable_email_verification).and_return(false) }
-
-      it "redirects to user room on successful create" do
-        params = random_valid_user_params
-        post :create, params: params
-
-        u = User.find_by(name: params[:user][:name], email: params[:user][:email])
-
-        expect(u).to_not be_nil
-        expect(u.name).to eql(params[:user][:name])
-
-        expect(response).to redirect_to(room_path(u.main_room))
+        expect(response).to have_http_status(:created)
+        expect(response.parsed_body['errors']).to be_nil
       end
 
-      it "user saves with greenlight provider" do
-        params = random_valid_user_params
-        post :create, params: params
-
-        u = User.find_by(name: params[:user][:name], email: params[:user][:email])
-
-        expect(u.provider).to eql("greenlight")
+      it 'assigns the User role to the user' do
+        post :create, params: user_params
+        expect(User.find_by(email: user_params[:user][:email]).role.name).to eq('User')
       end
 
-      it "renders #new on unsuccessful save" do
-        post :create, params: invalid_params
+      context 'EmailOnSignup' do
+        it 'emails all admins that a new user has signed up' do
+          post :create, params: user_params
 
-        expect(response).to render_template(:new)
+          expect(ActionMailer::MailDeliveryJob).to have_been_enqueued
+                                               .at(:no_wait).exactly(:once)
+            .with('UserMailer', 'new_user_signup_email', 'deliver_now', Hash)
+        end
       end
 
-      it "sends activation email if email verification is on" do
-        allow(Rails.configuration).to receive(:enable_email_verification).and_return(true)
-
-        params = random_valid_user_params
-        expect { post :create, params: params }.to change { ActionMailer::Base.deliveries.count }.by(1)
-
-        u = User.find_by(name: params[:user][:name], email: params[:user][:email])
-
-        expect(u).to_not be_nil
-        expect(u.name).to eql(params[:user][:name])
-
-        expect(flash[:success]).to be_present
-        expect(response).to redirect_to(root_path)
-      end
-
-      it "correctly sets the last_login field after the user is created" do
-        params = random_valid_user_params
-        post :create, params: params
-
-        u = User.find_by(name: params[:user][:name], email: params[:user][:email])
-
-        expect(u.last_login).to_not be_nil
-      end
-
-      context "email mapping" do
-        before do
-          @role1 = Role.create(name: "role1", priority: 2, provider: "greenlight")
-          @role2 = Role.create(name: "role2", priority: 3, provider: "greenlight")
-          allow_any_instance_of(Setting).to receive(:get_value).and_return("-123@test.com=role1,@testing.com=role2")
+      context 'User language' do
+        it 'Persists the user language in the user record' do
+          post :create, params: user_params
+          expect(User.find_by(email: user_params[:user][:email]).language).to eq('en')
         end
 
-        it "correctly sets users role if email mapping is set" do
-          params = random_valid_user_params
-          params[:user][:email] = "test-123@test.com"
+        it 'defaults user language to default_locale if the language isn\'t specified' do
+          allow(I18n).to receive(:default_locale).and_return(:default_language)
+          user_params[:user][:language] = nil
+          post :create, params: user_params
+          expect(User.find_by(email: user_params[:user][:email]).language).to eq('default_language')
+        end
+      end
 
-          post :create, params: params
+      context 'activation' do
+        context 'SMTP enabled' do
+          it 'generates an activation token for the user' do
+            freeze_time
 
-          u = User.find_by(name: params[:user][:name], email: params[:user][:email])
+            post :create, params: user_params
+            user = User.find_by email: user_params[:user][:email]
+            expect(user.verification_digest).to be_present
+            expect(user.verification_sent_at).to eq(Time.current)
+            expect(user).not_to be_verified
+          end
 
-          expect(u.role).to eq(@role1)
+          it 'sends activation email to and does not sign in the created user' do
+            session[:session_token] = nil
+            expect { post :create, params: user_params }.to change(User, :count).by(1)
+            expect(ActionMailer::MailDeliveryJob).to have_been_enqueued.at(:no_wait).exactly(:once).with('UserMailer', 'activate_account_email',
+                                                                                                         'deliver_now', Hash)
+            expect(response).to have_http_status(:created)
+            expect(session[:session_token]).to be_nil
+          end
         end
 
-        it "correctly sets users role if email mapping is set (second test)" do
-          params = random_valid_user_params
-          params[:user][:email] = "test@testing.com"
+        context 'SMTP disabled' do
+          before do
+            ENV['SMTP_SERVER'] = ''
+          end
 
-          post :create, params: params
+          it 'marks the user as verified and signs them in' do
+            post :create, params: user_params
 
-          u = User.find_by(name: params[:user][:name], email: params[:user][:email])
+            user = User.find_by email: user_params[:user][:email]
+            expect(user).to be_verified
+            expect(session[:session_token]).to eq(user.session_token)
+            expect(ActionMailer::MailDeliveryJob).not_to have_been_enqueued
+          end
+        end
+      end
 
-          expect(u.role).to eq(@role2)
+      context 'Authenticated request' do
+        context 'Not admin creation' do
+          let(:signed_in_user) { user }
+
+          before { sign_in_user(signed_in_user) }
+
+          it 'returns :forbidden and does NOT create the user' do
+            expect { post :create, params: user_params }.not_to change(User, :count)
+            expect(ActionMailer::MailDeliveryJob).not_to have_been_enqueued
+
+            expect(response).to have_http_status(:forbidden)
+            expect(session[:session_token]).to eql(signed_in_user.session_token)
+          end
         end
 
-        it "defaults to user if no mapping matches" do
-          params = random_valid_user_params
-          params[:user][:email] = "test@testing1.com"
+        context 'Admin creation' do
+          let(:signed_in_user) { user_with_manage_users_permission }
 
-          post :create, params: params
+          before { sign_in_user(signed_in_user) }
 
-          u = User.find_by(name: params[:user][:name], email: params[:user][:email])
+          it 'sends activation email to but does NOT signin the created user' do
+            expect { post :create, params: user_params }.to change(User, :count).by(1)
+            expect(ActionMailer::MailDeliveryJob).to have_been_enqueued.at(:no_wait).exactly(:once).with('UserMailer', 'activate_account_email',
+                                                                                                         'deliver_now', Hash)
+            expect(response).to have_http_status(:created)
+            expect(session[:session_token]).to eql(signed_in_user.session_token)
+          end
 
-          expect(u.role).to eq(Role.find_by(name: "user", provider: "greenlight"))
+          context 'User language' do
+            it 'defaults user language to admin language if the language isn\'t specified' do
+              signed_in_user.update! language: 'en'
+
+              user_params[:user][:language] = nil
+              post :create, params: user_params
+              expect(User.find_by(email: user_params[:user][:email]).language).to eq('en')
+              expect(response).to have_http_status(:created)
+              expect(session[:session_token]).to eql(signed_in_user.session_token)
+            end
+          end
         end
       end
     end
 
-    context "disallow greenlight accounts" do
-      before { allow(Rails.configuration).to receive(:allow_user_signup).and_return(false) }
+    context 'invalid user params' do
+      it 'fails for invalid values' do
+        invalid_user_params = {
+          user: { name: '', email: 'invalid', password: 'something' }
+        }
+        expect { post :create, params: invalid_user_params }.not_to change(User, :count)
 
-      it "redirect to root on attempted create" do
-        params = random_valid_user_params
-        post :create, params: params
+        expect(ActionMailer::MailDeliveryJob).not_to have_been_enqueued
+        expect(response).to have_http_status(:bad_request)
+        expect(response.parsed_body['errors']).to eq(Rails.configuration.custom_error_msgs[:record_invalid])
+      end
 
-        u = User.find_by(name: params[:user][:name], email: params[:user][:email])
+      context 'Duplicated email' do
+        it 'returns :bad_request with "EmailAlreadyExists" error' do
+          existent_user = create(:user)
 
-        expect(u).to be_nil
+          invalid_user_params = user_params
+          invalid_user_params[:user][:email] = existent_user.email
+
+          expect { post :create, params: invalid_user_params }.not_to change(User, :count)
+
+          expect(ActionMailer::MailDeliveryJob).not_to have_been_enqueued
+          expect(response).to have_http_status(:bad_request)
+          expect(response.parsed_body['errors']).to eq(Rails.configuration.custom_error_msgs[:email_exists])
+        end
       end
     end
 
-    context "allow email verification" do
+    context 'Role mapping' do
       before do
-        allow(Rails.configuration).to receive(:enable_email_verification).and_return(true)
+        role_map = instance_double(SettingGetter)
+        allow(SettingGetter).to receive(:new).with(setting_name: 'RoleMapping', provider: 'greenlight').and_return(role_map)
+        allow(role_map).to receive(:call).and_return('Decepticons=@decepticons.cybertron,Autobots=autobots.cybertron')
       end
 
-      it "should raise if there there is a delivery failure" do
-        params = random_valid_user_params
+      it 'Creates a User and assign a role if a rule matches their email' do
+        autobots = create(:role, name: 'Autobots')
+        user_params = {
+          name: 'Optimus Prime',
+          email: 'optimus@autobots.cybertron',
+          password: 'Autobots1!',
+          language: 'en'
+        }
 
-        expect do
-          post :create, params: params
-          raise :anyerror
-        end.to raise_error { :anyerror }
+        expect { post :create, params: { user: user_params } }.to change(User, :count).from(0).to(1)
+
+        expect(User.find_by(email: user_params[:email]).role).to eq(autobots)
+        expect(response).to have_http_status(:created)
+        expect(response.parsed_body['errors']).to be_nil
       end
+    end
 
-      context "enable invite registration" do
+    context 'Registration Method' do
+      context 'invite' do
         before do
-          allow_any_instance_of(Registrar).to receive(:invite_registration).and_return(true)
-          allow(Rails.configuration).to receive(:allow_user_signup).and_return(true)
-          @user = create(:user, provider: "greenlight")
-          @admin = create(:user, provider: "greenlight", email: "test@example.com")
-          @admin.set_role :admin
+          reg_method = instance_double(SettingGetter)
+          allow(SettingGetter).to receive(:new).with(setting_name: 'RegistrationMethod', provider: 'greenlight').and_return(reg_method)
+          allow(reg_method).to receive(:call).and_return('invite')
         end
 
-        it "should notify admins that user signed up" do
-          params = random_valid_user_params
-          invite = Invitation.create(email: params[:user][:email], provider: "greenlight")
-          @request.session[:invite_token] = invite.invite_token
+        it 'creates a user account if they have a valid invitation' do
+          invite = create(:invitation, email: user_params[:user][:email])
+          user_params[:user][:invite_token] = invite.token
 
-          expect { post :create, params: params }.to change { ActionMailer::Base.deliveries.count }.by(1)
+          expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
+
+          expect(response).to have_http_status(:created)
+          expect(response.parsed_body['errors']).to be_nil
         end
 
-        it "allows the user to signup if they are invited" do
-          allow(Rails.configuration).to receive(:enable_email_verification).and_return(false)
+        it 'deletes an invitation after using it' do
+          invite = create(:invitation, email: user_params[:user][:email])
+          user_params[:user][:invite_token] = invite.token
 
-          params = random_valid_user_params
-          invite = Invitation.create(email: params[:user][:name], provider: "greenlight")
-          @request.session[:invite_token] = invite.invite_token
-
-          post :create, params: params
-
-          u = User.find_by(name: params[:user][:name], email: params[:user][:email])
-          expect(response).to redirect_to(u.main_room)
+          expect { post :create, params: user_params }.to change(Invitation, :count).by(-1)
         end
 
-        it "verifies the user if they sign up with the email they receieved the invite with" do
-          allow(Rails.configuration).to receive(:enable_email_verification).and_return(true)
+        it 'allows an admin to create a user without a token' do
+          sign_in_user(user_with_manage_users_permission)
 
-          params = random_valid_user_params
-          invite = Invitation.create(email: params[:user][:email], provider: "greenlight")
-          @request.session[:invite_token] = invite.invite_token
+          expect { post :create, params: user_params }.to change(User, :count).by(1)
 
-          post :create, params: params
-
-          u = User.find_by(name: params[:user][:name], email: params[:user][:email])
-          expect(response).to redirect_to(u.main_room)
+          expect(response).to have_http_status(:created)
+          expect(response.parsed_body['errors']).to be_nil
         end
 
-        it "asks the user to verify if they signup with a different email" do
-          allow(Rails.configuration).to receive(:enable_email_verification).and_return(true)
+        it 'returns an InviteInvalid error if no invite is passed' do
+          expect { post :create, params: user_params }.not_to change(User, :count)
 
-          params = random_valid_user_params
-          invite = Invitation.create(email: Faker::Internet.email, provider: "greenlight")
-          @request.session[:invite_token] = invite.invite_token
+          expect(response).to have_http_status(:bad_request)
+          expect(response.parsed_body['errors']).to eq(Rails.configuration.custom_error_msgs[:invite_token_invalid])
+        end
 
-          post :create, params: params
+        it 'returns an InviteInvalid error if the token is wrong' do
+          user_params[:user][:invite_token] = 'fake-token'
+          expect { post :create, params: user_params }.not_to change(User, :count)
 
-          expect(User.exists?(name: params[:user][:name], email: params[:user][:email])).to eq(true)
-          expect(flash[:success]).to be_present
-          expect(response).to redirect_to(root_path)
+          expect(response).to have_http_status(:bad_request)
+          expect(response.parsed_body['errors']).to eq(Rails.configuration.custom_error_msgs[:invite_token_invalid])
+        end
+
+        it 'returns an InviteInvalid error if the invitation has expired' do
+          invite = create(
+            :invitation,
+            email: user_params[:user][:email],
+            updated_at: Invitation::INVITATION_VALIDITY_PERIOD.ago - 1.day
+          )
+          user_params[:user][:invite_token] = invite.token
+
+          expect { post :create, params: user_params }.not_to change(User, :count)
+
+          expect(Invitation.exists?(id: invite.id)).to be(true)
+          expect(response).to have_http_status(:bad_request)
+          expect(response.parsed_body['errors']).to eq(Rails.configuration.custom_error_msgs[:invite_token_invalid])
         end
       end
 
-      context "enable approval registration" do
+      context 'approval' do
         before do
-          allow_any_instance_of(Registrar).to receive(:approval_registration).and_return(true)
-          allow(Rails.configuration).to receive(:allow_user_signup).and_return(true)
-          @user = create(:user, provider: "greenlight")
-          @admin = create(:user, provider: "greenlight", email: "test@example.com")
-          @admin.set_role :admin
+          reg_method = instance_double(SettingGetter)
+          allow(SettingGetter).to receive(:new).with(setting_name: 'RegistrationMethod', provider: 'greenlight').and_return(reg_method)
+          allow(reg_method).to receive(:call).and_return(SiteSetting::REGISTRATION_METHODS[:approval])
         end
 
-        it "allows any user to sign up" do
-          allow(Rails.configuration).to receive(:enable_email_verification).and_return(false)
+        it 'sets a user to pending when registering' do
+          expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
 
-          params = random_valid_user_params
-
-          post :create, params: params
-
-          expect(User.exists?(name: params[:user][:name], email: params[:user][:email])).to eq(true)
-          expect(flash[:success]).to be_present
-          expect(response).to redirect_to(root_path)
+          expect(User.find_by(email: user_params[:user][:email])).to be_pending
         end
 
-        it "sets the user to pending on sign up" do
-          allow(Rails.configuration).to receive(:enable_email_verification).and_return(false)
+        it 'does not sign in the pending user when SMTP is disabled' do
+          ENV['SMTP_SERVER'] = ''
 
-          params = random_valid_user_params
+          post :create, params: user_params
 
-          post :create, params: params
-
-          u = User.find_by(name: params[:user][:name], email: params[:user][:email])
-
-          expect(u.has_role?(:pending)).to eq(true)
-        end
-
-        it "notifies admins that a user signed up" do
-          allow(Rails.configuration).to receive(:enable_email_verification).and_return(true)
-
-          params = random_valid_user_params
-
-          expect { post :create, params: params }.to change { ActionMailer::Base.deliveries.count }.by(2)
+          user = User.find_by(email: user_params[:user][:email])
+          expect(response).to have_http_status(:created)
+          expect(user).to be_verified
+          expect(user).to be_pending
+          expect(response.parsed_body['data']['status']).to eq('pending')
+          expect(session[:session_token]).to be_nil
         end
       end
     end
 
-    it "redirects to main room if already authenticated" do
-      user = create(:user)
-      @request.session[:user_id] = user.id
+    context 'External AuthN enabled' do
+      before do
+        allow(controller).to receive(:external_auth?).and_return(true)
+      end
 
-      post :create, params: random_valid_user_params
-      expect(response).to redirect_to(room_path(user.main_room))
+      it 'returns :forbidden without creating the user account' do
+        expect { post :create, params: user_params }.not_to change(User, :count)
+
+        expect(response).to have_http_status(:forbidden)
+        expect(response.parsed_body['data']).to be_blank
+        expect(response.parsed_body['errors']).not_to be_nil
+      end
+    end
+
+    context 'Allowed Domains' do
+      context 'restricted domain not set' do
+        before do
+          site_settings = instance_double(SettingGetter)
+          allow(SettingGetter).to receive(:new).with(setting_name: 'AllowedDomains', provider: 'greenlight').and_return(site_settings)
+          allow(site_settings).to receive(:call).and_return('')
+        end
+
+        it 'creates the user' do
+          expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
+        end
+      end
+
+      context 'restricted domain set to 1 domain' do
+        before do
+          site_settings = instance_double(SettingGetter)
+          allow(SettingGetter).to receive(:new).with(setting_name: 'AllowedDomains', provider: 'greenlight').and_return(site_settings)
+          allow(site_settings).to receive(:call).and_return('@domain.com')
+        end
+
+        it 'creates the user if the domain is allowed' do
+          user_params[:user][:email] = 'test@domain.com'
+          expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
+        end
+
+        it 'does not create if the domain is not allowed' do
+          user_params[:user][:email] = 'test@invaliddomain.com'
+          expect { post :create, params: user_params }.not_to change(User, :count)
+        end
+      end
+
+      context 'restricted domain set to multiple domain' do
+        before do
+          site_settings = instance_double(SettingGetter)
+          allow(SettingGetter).to receive(:new).with(setting_name: 'AllowedDomains', provider: 'greenlight').and_return(site_settings)
+          allow(site_settings).to receive(:call).and_return('@example.com,@test.com,@domain.com')
+        end
+
+        it 'creates the user if the domain is allowed 1' do
+          user_params[:user][:email] = 'test@example.com'
+          expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
+        end
+
+        it 'creates the user if the domain is allowed 2' do
+          user_params[:user][:email] = 'test@test.com'
+          expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
+        end
+
+        it 'creates the user if the domain is allowed 3' do
+          user_params[:user][:email] = 'test@domain.com'
+          expect { post :create, params: user_params }.to change(User, :count).from(0).to(1)
+        end
+
+        it 'does not create if the domain is not allowed' do
+          user_params[:user][:email] = 'test@invaliddomain.com'
+          expect { post :create, params: user_params }.not_to change(User, :count)
+        end
+      end
     end
   end
 
-  describe "POST #update" do
-    it "properly updates usser attributes" do
-      user = create(:user)
-      @request.session[:user_id] = user.id
+  describe '#show' do
+    before do
+      sign_in_user(user)
+    end
 
-      params = random_valid_user_params
-      post :update, params: params.merge!(user_uid: user)
+    it 'returns a user if id is valid' do
+      get :show, params: { id: user.id }
+      expect(response).to have_http_status(:ok)
+      expect(response.parsed_body['data']['id']).to eq(user.id)
+    end
+  end
+
+  describe '#update' do
+    before do
+      sign_in_user(user)
+      allow(SettingGetter).to receive(:new).and_call_original
+      allow(SettingGetter).to receive(:new).with(setting_name: 'AllowNameUpdate', provider: 'greenlight').and_return(fake_setting_getter)
+      allow(fake_setting_getter).to receive(:call).and_return(true)
+    end
+
+    it 'updates the users attributes' do
+      updated_params = {
+        name: 'New Name',
+        language: 'fr'
+      }
+      patch :update, params: { id: user.id, user: updated_params }
+      expect(response).to have_http_status(:ok)
+
       user.reload
 
-      expect(user.name).to eql(params[:user][:name])
-      expect(user.email).to eql(params[:user][:email])
-      expect(flash[:success]).to be_present
-      expect(response).to redirect_to(edit_user_path(user))
+      expect(user.name).to eq(updated_params[:name])
+      expect(user.language).to eq(updated_params[:language])
     end
 
-    it "properly updates user attributes" do
-      allow_any_instance_of(User).to receive(:greenlight_account?).and_return(false)
-      user = create(:user)
-      @request.session[:user_id] = user.id
+    it 'returns an error if the user update fails' do
+      patch :update, params: { id: user.id, user: { name: nil } }
+      expect(response).to have_http_status(:bad_request)
+      expect(user.reload.name).to eq(user.name)
+    end
 
-      params = random_valid_user_params
-      post :update, params: params.merge!(user_uid: user)
+    it 'updates the avatar' do
+      patch :update, params: { id: user.id, user: { avatar: fixture_file_upload(file_fixture('default-avatar.png'), 'image/png') } }
+      expect(user.reload.avatar).to be_attached
+    end
+
+    it 'deletes the avatar' do
+      user.avatar.attach(io: fixture_file_upload('default-avatar.png'), filename: 'default-avatar.png', content_type: 'image/png')
+      expect(user.reload.avatar).to be_attached
+      delete :purge_avatar, params: { id: user.id }
+      expect(user.reload.avatar).not_to be_attached
+    end
+
+    it 'doesnt allow a user to change their own role' do
+      updated_params = {
+        role_id: create(:role, name: 'New Role').id
+      }
+      patch :update, params: { id: user.id, user: updated_params }
+
       user.reload
 
-      expect(user.name).not_to eql(params[:user][:name])
-      expect(user.email).not_to eql(params[:user][:email])
-      expect(flash[:success]).to be_present
-      expect(response).to redirect_to(edit_user_path(user))
+      expect(user.role_id).not_to eq(updated_params[:role_id])
     end
 
-    it "allows admins to update a non local accounts name/email" do
-      allow_any_instance_of(User).to receive(:greenlight_account?).and_return(false)
-      user = create(:user)
-      admin = create(:user).set_role :admin
-      @request.session[:user_id] = admin.id
+    it 'doesnt allow a user to change their password without their old password' do
+      user.update!(password: 'Test12345678+')
 
-      params = random_valid_user_params
-      post :update, params: params.merge!(user_uid: user)
+      patch :update, params: { id: user.id, user: { password: 'Attacker12345+' } }
+
       user.reload
 
-      expect(user.name).to eql(params[:user][:name])
-      expect(user.email).to eql(params[:user][:email])
-      expect(flash[:success]).to be_present
-      expect(response).to redirect_to(admins_path)
+      expect(user.authenticate('Attacker12345+')).to be_falsy
+      expect(user.authenticate('Test12345678+')).to be_truthy
     end
 
-    it "renders #edit on unsuccessful save" do
-      @user = create(:user)
-      @request.session[:user_id] = @user.id
+    it 'doesnt allow an admin to change another users password' do
+      sign_in_user(user_with_manage_users_permission)
+      other_user = create(:user, password: 'Test12345678+')
 
-      post :update, params: invalid_params.merge!(user_uid: @user)
-      expect(response).to render_template(:edit)
+      patch :update, params: { id: other_user.id, user: { password: 'Attacker12345+' } }
+
+      other_user.reload
+
+      expect(other_user.authenticate('Attacker12345+')).to be_falsy
+      expect(other_user.authenticate('Test12345678+')).to be_truthy
     end
 
-    context 'Roles updates' do
-      it "should fail to update roles if users tries to add a role with a higher priority than their own" do
-        user = create(:user)
-        @request.session[:user_id] = user.id
+    it 'returns :bad_request when no permitted user attributes are given' do
+      patch :update, params: { id: user.id, user: { password: 'Attacker12345+' } }
 
-        user_role = user.role
+      expect(response).to have_http_status(:bad_request)
+    end
 
-        user_role.update_permission("can_manage_users", "true")
+    it 'allows a user to change their own name' do
+      updated_params = {
+        name: 'New Awesome Name'
+      }
 
-        user_role.save!
+      patch :update, params: { id: user.id, user: updated_params }
 
-        tmp_role = Role.create(name: "test", priority: -4, provider: "greenlight")
+      user.reload
 
-        params = random_valid_user_params
-        post :update, params: params.merge!(user_uid: user, user: { role_id: tmp_role.id.to_s })
+      expect(user.name).to eq(updated_params[:name])
+    end
 
-        expect(flash[:alert]).to eq(I18n.t("administrator.roles.invalid_assignment"))
-        expect(response).to render_template(:edit)
+    it 'doesnt allow a user with ManageUser permissions to edit their own role' do
+      sign_in_user(user_with_manage_users_permission)
+
+      old_role_id = user_with_manage_users_permission.role_id
+      updated_params = {
+        role_id: create(:role, name: 'New Role').id
+      }
+
+      patch :update, params: { id: user_with_manage_users_permission.id, user: updated_params }
+
+      user_with_manage_users_permission.reload
+      expect(response).to have_http_status(:forbidden)
+      expect(user_with_manage_users_permission.role_id).to eq(old_role_id)
+      expect(user_with_manage_users_permission.role_id).not_to eq(updated_params[:role_id])
+    end
+
+    it 'allows a user with ManageUser permissions to edit another users role' do
+      sign_in_user(user_with_manage_users_permission)
+
+      updated_params = {
+        role_id: create(:role, name: 'New Role').id
+      }
+      patch :update, params: { id: user.id, user: updated_params }
+
+      user.reload
+
+      expect(user.role_id).to eq(updated_params[:role_id])
+    end
+
+    it 'allows a user with ManageUser permissions to edit an external users name' do
+      sign_in_user(user_with_manage_users_permission)
+
+      external_user = create(:user, external_id: 'external-id')
+      updated_params = {
+        name: 'New External Name'
+      }
+
+      patch :update, params: { id: external_user.id, user: updated_params }
+
+      external_user.reload
+
+      expect(external_user.name).to eq(updated_params[:name])
+    end
+  end
+
+  describe '#destroy' do
+    before do
+      sign_in_user(user)
+    end
+
+    it 'deletes the current_user account' do
+      expect(response).to have_http_status(:ok)
+      expect { delete :destroy, params: { id: user.id } }.to change(User, :count).by(-1)
+    end
+
+    it 'returns status code forbidden if the user tries to delete another user' do
+      new_user = create(:user)
+      expect { delete :destroy, params: { id: new_user.id } }.not_to change(User, :count)
+      expect(response).to have_http_status(:forbidden)
+    end
+
+    context 'user with ManageUsers permission' do
+      before do
+        sign_in_user(user_with_manage_users_permission)
       end
 
-      it "should successfuly add roles to the user" do
-        allow(Rails.configuration).to receive(:enable_email_verification).and_return(true)
-
-        user = create(:user)
-        admin = create(:user)
-
-        admin.set_role :admin
-
-        @request.session[:user_id] = admin.id
-
-        tmp_role1 = Role.create(name: "test1", priority: 2, provider: "greenlight")
-        tmp_role1.update_permission("send_promoted_email", "true")
-
-        params = random_valid_user_params
-        params.merge!(user_uid: user, user: { role_id: tmp_role1.id.to_s })
-
-        expect { post :update, params: params }.to change { ActionMailer::Base.deliveries.count }.by(1)
-
-        user.reload
-        expect(user.role.name).to eq("test1")
-        expect(response).to redirect_to(admins_path)
+      it 'deletes a user' do
+        new_user = create(:user)
+        expect { delete :destroy, params: { id: new_user.id } }.to change(User, :count).by(-1)
       end
 
-      it "creates the home room for a user if needed" do
-        old_role = Role.create(name: "test1", priority: 2, provider: "greenlight")
-        old_role.update_permission("can_create_rooms", "false")
-
-        new_role = Role.create(name: "test2", priority: 3, provider: "greenlight")
-        new_role.update_permission("can_create_rooms", "true")
-
-        user = create(:user, role: old_role)
-        admin = create(:user)
-
-        admin.set_role :admin
-
-        @request.session[:user_id] = admin.id
-
-        params = random_valid_user_params
-        params.merge!(user_uid: user, user: { role_id: new_role.id.to_s })
-
-        expect(user.role.name).to eq("test1")
-        expect(user.main_room).to be_nil
-
-        post :update, params: params
-
-        user.reload
-        expect(user.role.name).to eq("test2")
-        expect(user.main_room).not_to be_nil
-        expect(response).to redirect_to(admins_path)
+      it 'returns status code not found if the user does not exists' do
+        expect { delete :destroy, params: { id: 'invalid-id' } }.not_to change(User, :count)
+        expect(response).to have_http_status(:not_found)
       end
     end
   end
 
-  describe "POST #update_password" do
+  describe 'change_password' do
     before do
-      @user = create(:user)
-      @password = Faker::Internet.password(min_length: 8)
+      sign_in_user(user)
     end
 
-    it "properly updates users password" do
-      @request.session[:user_id] = @user.id
+    let!(:user) { create(:user, password: 'Test12345678+') }
 
-      params = {
-        user: {
-          password: @user.password,
-          new_password: @password,
-          password_confirmation: @password,
-        }
-      }
-      post :update_password, params: params.merge!(user_uid: @user)
-      @user.reload
+    it 'changes current_user password if the params are valid' do
+      valid_params = { old_password: 'Test12345678+', new_password: 'Glv3IsAwesome!' }
+      post :change_password, params: { user: valid_params }
 
-      expect(@user.authenticate(@password)).not_to be false
-      expect(@user.errors).to be_empty
-      expect(flash[:success]).to be_present
-      expect(response).to redirect_to(change_password_path(@user))
+      expect(response).to have_http_status(:ok)
+      expect(user.reload.authenticate(valid_params[:new_password])).to be_truthy
     end
 
-    it "doesn't update the users password if initial password is incorrect" do
-      @request.session[:user_id] = @user.id
+    it 'rotates the session token but keeps the current user signed in' do
+      old_session_token = user.session_token
+      valid_params = { old_password: 'Test12345678+', new_password: 'Glv3IsAwesome!' }
 
-      params = {
-        user: {
-          password: "incorrect_password",
-          new_password: @password,
-          password_confirmation: @password,
-        }
-      }
-      post :update_password, params: params.merge!(user_uid: @user)
-      @user.reload
-      expect(@user.authenticate(@password)).to be false
-      expect(response).to render_template(:change_password)
+      post :change_password, params: { user: valid_params }
+
+      expect(response).to have_http_status(:ok)
+      expect(user.reload.session_token).not_to eq(old_session_token)
+      expect(session[:session_token]).to eq(user.session_token)
     end
 
-    it "doesn't update the users password if new passwords don't match" do
-      @request.session[:user_id] = @user.id
+    it 'does not rotate the session token when the old password is incorrect' do
+      old_session_token = user.session_token
+      invalid_params = { old_password: 'NotMine!', new_password: 'ThisIsMine!' }
 
-      params = {
-        user: {
-          password: "incorrect_password",
-          new_password: @password,
-          password_confirmation: "#{@password}_random_string",
-        }
-      }
-      post :update_password, params: params.merge!(user_uid: @user)
-      @user.reload
-      expect(@user.authenticate(@password)).to be false
-      expect(response).to render_template(:change_password)
+      post :change_password, params: { user: invalid_params }
+
+      expect(response).to have_http_status(:bad_request)
+      expect(user.reload.session_token).to eq(old_session_token)
+    end
+
+    it 'returns :bad_request response for invalid old_password' do
+      invalid_params = { old_password: 'NotMine!', new_password: 'ThisIsMine!' }
+      post :change_password, params: { user: invalid_params }
+
+      expect(response).to have_http_status(:bad_request)
+      expect(user.reload.authenticate(invalid_params[:new_password])).to be_falsy
+    end
+
+    it 'returns :bad_request response when the user param is not a hash' do
+      post :change_password, params: { user: 'malformed' }
+
+      expect(response).to have_http_status(:bad_request)
+    end
+
+    it 'returns :bad_request response for missing params' do
+      invalid_params = { old_password: '', new_password: '' }
+      post :change_password, params: { user: invalid_params }
+      expect(response).to have_http_status(:bad_request)
+    end
+
+    it 'returns :unauthorized response for unauthenticated requests' do
+      session[:session_token] = nil
+      post :change_password, params: {}
+      expect(response).to have_http_status(:unauthorized)
+    end
+
+    it 'returns :forbidden response for external accounts' do
+      external_user = create(:user, external_id: 'EXTERAL_ID')
+      sign_in_user(external_user)
+      post :change_password, params: {}
+      expect(response).to have_http_status(:forbidden)
     end
   end
 
-  describe "DELETE #user" do
-    before do
-      allow(Rails.configuration).to receive(:allow_user_signup).and_return(true)
-      Role.create_default_roles("provider1")
-    end
+  context 'private methods' do
+    describe '#external_auth??' do
+      before do
+        allow(controller).to receive(:external_auth?).and_call_original
+      end
 
-    it "permanently deletes user" do
-      user = create(:user)
-      @request.session[:user_id] = user.id
+      context 'OPENID_CONNECT_ISSUER is present?' do
+        before do
+          ENV['OPENID_CONNECT_ISSUER'] = 'issuer'
+        end
 
-      delete :destroy, params: { user_uid: user.uid }
+        it 'returns true' do
+          expect(controller).to be_external_auth
+        end
+      end
 
-      expect(User.include_deleted.find_by(uid: user.uid)).to be_nil
-      expect(response).to redirect_to(root_path)
-    end
+      context 'OPENID_CONNECT_ISSUER is NOT present?' do
+        before do
+          ENV['OPENID_CONNECT_ISSUER'] = ''
+        end
 
-    it "allows admins to tombstone users" do
-      allow(Rails.configuration).to receive(:loadbalanced_configuration).and_return(true)
-      allow_any_instance_of(User).to receive(:greenlight_account?).and_return(true)
-      allow_any_instance_of(ApplicationController).to receive(:set_user_domain).and_return("provider1")
-      controller.instance_variable_set(:@user_domain, "provider1")
-
-      user = create(:user, provider: "provider1")
-      admin = create(:user, provider: "provider1")
-      admin.set_role :admin
-      @request.session[:user_id] = admin.id
-
-      delete :destroy, params: { user_uid: user.uid }
-
-      expect(User.deleted.find_by(uid: user.uid)).to be_present
-      expect(flash[:success]).to be_present
-      expect(response).to redirect_to(admins_path)
-    end
-
-    it "allows admins to permanently delete users" do
-      allow(Rails.configuration).to receive(:loadbalanced_configuration).and_return(true)
-      allow_any_instance_of(User).to receive(:greenlight_account?).and_return(true)
-      allow_any_instance_of(BbbServer).to receive(:delete_all_recordings).and_return("")
-      allow_any_instance_of(ApplicationController).to receive(:set_user_domain).and_return("provider1")
-      controller.instance_variable_set(:@user_domain, "provider1")
-
-      user = create(:user, provider: "provider1")
-      admin = create(:user, provider: "provider1")
-      admin.set_role :admin
-      @request.session[:user_id] = admin.id
-
-      delete :destroy, params: { user_uid: user.uid, permanent: "true" }
-
-      expect(User.include_deleted.find_by(uid: user.uid)).to be_nil
-      expect(flash[:success]).to be_present
-      expect(response).to redirect_to(admins_path)
-    end
-
-    it "permanently deletes the users rooms if the user is permanently deleted" do
-      allow(Rails.configuration).to receive(:loadbalanced_configuration).and_return(true)
-      allow_any_instance_of(User).to receive(:greenlight_account?).and_return(true)
-      allow_any_instance_of(BbbServer).to receive(:delete_all_recordings).and_return("")
-      allow_any_instance_of(ApplicationController).to receive(:set_user_domain).and_return("provider1")
-      controller.instance_variable_set(:@user_domain, "provider1")
-
-      user = create(:user, provider: "provider1")
-      admin = create(:user, provider: "provider1")
-      admin.set_role :admin
-      @request.session[:user_id] = admin.id
-      uid = user.main_room.uid
-
-      expect(Room.find_by(uid: uid)).to be_present
-
-      delete :destroy, params: { user_uid: user.uid, permanent: "true" }
-
-      expect(Room.include_deleted.find_by(uid: uid)).to be_nil
-      expect(flash[:success]).to be_present
-      expect(response).to redirect_to(admins_path)
-    end
-
-    it "doesn't allow admins of other providers to delete users" do
-      allow(Rails.configuration).to receive(:loadbalanced_configuration).and_return(true)
-      allow_any_instance_of(User).to receive(:greenlight_account?).and_return(true)
-      allow_any_instance_of(ApplicationController).to receive(:set_user_domain).and_return("provider2")
-      controller.instance_variable_set(:@user_domain, "provider2")
-
-      user = create(:user, provider: "provider1")
-      admin = create(:user, provider: "provider2")
-      admin.set_role :admin
-      @request.session[:user_id] = admin.id
-
-      delete :destroy, params: { user_uid: user.uid }
-
-      expect(flash[:alert]).to be_present
-      expect(response).to redirect_to(admins_path)
-    end
-  end
-
-  describe "GET | POST #terms" do
-    before { allow(Rails.configuration).to receive(:allow_user_signup).and_return(true) }
-    before { allow(Rails.configuration).to receive(:terms).and_return(false) }
-
-    it "Redirects to 404 if terms is disabled" do
-      post :terms, params: { accept: "false" }
-
-      expect(response).to redirect_to('/404')
-    end
-  end
-
-  describe "GET #recordings" do
-    before do
-      @user1 = create(:user)
-      @user2 = create(:user)
-    end
-
-    it "redirects to root if the incorrect user tries to access the page" do
-      get :recordings, params: { current_user: @user2, user_uid: @user1.uid }
-
-      expect(response).to redirect_to(root_path)
+        it 'returns false' do
+          expect(controller).not_to be_external_auth
+        end
+      end
     end
   end
 end

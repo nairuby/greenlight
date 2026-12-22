@@ -1,60 +1,82 @@
+# BigBlueButton open source conferencing system - http://www.bigbluebutton.org/.
+#
+# Copyright (c) 2022 BigBlueButton Inc. and by respective authors (see below).
+#
+# This program is free software; you can redistribute it and/or modify it under the
+# terms of the GNU Lesser General Public License as published by the Free Software
+# Foundation; either version 3.0 of the License, or (at your option) any later
+# version.
+#
+# Greenlight is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+# PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License along
+# with Greenlight; if not, see <http://www.gnu.org/licenses/>.
+
 # frozen_string_literal: true
 
-require 'bigbluebutton_api'
+require_relative 'task_helpers'
 
 namespace :user do
-  desc "Creates a user account"
-  task :create, [:name, :email, :password, :role, :provider] => :environment do |_task, args|
-    u = {
-      name: args[:name],
-      password: args[:password],
-      email: args[:email],
-      role: args[:role] || "user",
-      provider: args[:provider] || "greenlight"
-    }
+  desc 'Create a user'
+  task :create, %i[name email password role] => :environment do |_task, args|
+    # Default values.
+    user = {
+      provider: 'greenlight',
+      verified: true,
+      status: :active,
+      language: I18n.default_locale
+    }.merge(args)
 
-    if u[:role] == "admin"
-      # Set default variables
-      u[:name] = "Administrator" if u[:name].blank?
-      u[:password] = Rails.configuration.admin_password_default if u[:password].blank?
-      u[:email] = "admin@example.com" if u[:email].blank?
-    elsif u[:name].blank? || u[:password].blank? || u[:email].blank?
-      # Check that all fields exist
-      puts "Missing Arguments"
-      exit
-    end
+    check_role!(user:)
+    user = User.new(user)
 
-    # Create the default roles if not already created
-    Role.create_default_roles(u[:provider]) if Role.where(provider: u[:provider]).count.zero?
+    display_user_errors(user:) unless user.save
 
-    unless Role.exists?(name: u[:role], provider: u[:provider])
-      puts "Invalid Role - Role does not exist"
-      exit
-    end
+    success 'User account was created successfully!'
+    info "  Name: #{user.name}"
+    info "  Email: #{user.email}"
+    info "  Password: #{user.password}"
+    info "  Role: #{user.role.name}"
 
-    u[:email].prepend "superadmin-" if args[:role] == "super_admin"
+    exit 0
+  end
 
-    # Create account if it doesn't exist
-    if User.exists?(email: u[:email], provider: u[:provider])
-      puts "Account with that email already exists"
-      puts "Email: #{u[:email]}"
-    else
-      user = User.create(name: u[:name], email: u[:email], password: u[:password],
-        provider: u[:provider], email_verified: true, accepted_terms: true)
+  desc 'Set user role to Administrator'
+  task :set_admin_role, %i[email] => :environment do |_task, args|
+    email = args[:email]
 
-      unless user.valid?
-        puts "Invalid Arguments"
-        puts user.errors.messages
-        exit
-      end
+    # return err if no user email provided
+    err 'Please provide an email address of the user you wish to set to Administrator role.' if email.blank?
 
-      user.set_role(u[:role])
+    user = User.find_by(email:, provider: 'greenlight')
 
-      puts "Account successfully created."
-      puts "Email: #{u[:email]}"
-      puts "Password: #{u[:password]}"
-      puts "Role: #{u[:role]}"
-      puts "PLEASE CHANGE YOUR PASSWORD IMMEDIATELY" if u[:password] == Rails.configuration.admin_password_default
-    end
+    # return err if user not found
+    err "User with email: #{email} not found" if user.blank?
+
+    role = Role.find_by(name: 'Administrator', provider: 'greenlight')
+
+    # return err if Administrator role not found
+    err "Role 'Administrator' not found for provider 'greenlight'" if role.blank?
+
+    user.update(role:)
+    success "User role set to Administrator for email: #{email}"
+  end
+
+  private
+
+  def check_role!(user:)
+    role_name = user[:role]
+    user[:role] = Role.find_by(name: role_name, provider: 'greenlight')
+    return if user[:role]
+
+    warning "Unable to create user: '#{user[:name]}'"
+    err "   Role '#{role_name}' does not exist, maybe you have not run the DB migrations?"
+  end
+
+  def display_user_errors(user:)
+    warning "Unable to create user: '#{user.name}'"
+    err "   Failed to pass the following validations:\n    #{user.errors.to_a}"
   end
 end
