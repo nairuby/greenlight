@@ -1,0 +1,193 @@
+// BigBlueButton open source conferencing system - http://www.bigbluebutton.org/.
+//
+// Copyright (c) 2022 BigBlueButton Inc. and by respective authors (see below).
+//
+// This program is free software; you can redistribute it and/or modify it under the
+// terms of the GNU Lesser General Public License as published by the Free Software
+// Foundation; either version 3.0 of the License, or (at your option) any later
+// version.
+//
+// Greenlight is distributed in the hope that it will be useful, but WITHOUT ANY
+// WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+// PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License along
+// with Greenlight; if not, see <http://www.gnu.org/licenses/>.
+
+#admin-panel {
+  #admin-sidebar {
+    height: 100%;
+    border-right: 2px solid whitesmoke;
+    padding: 1rem;
+    min-height: $admin-card-height;
+  }
+
+  .admin-panel-card {
+    min-height: $admin-card-height;
+  }
+
+  .tab-content {
+    display: flex;
+  }
+
+  .tab-content > .tab-pane {
+    display: block;
+    visibility: hidden;
+    margin-right: -100%;
+    width: 100%;
+  }
+
+  .tab-content > .tab-pane:dir(rtl) {
+    margin-right: 0;
+    margin-left: -100%;
+  }
+
+  .tab-content > .active {
+    visibility: visible;
+  }
+
+  // Below xl the sidebar stacks above the content as a dropdown (AdminNavSideBar), and only the
+  // active tab pane takes up space.
+  @include media-breakpoint-down(xl) {
+    #admin-sidebar {
+      height: auto;
+      min-height: 0;
+      padding: 0.75rem;
+      border-right: 0;
+      border-bottom: 2px solid whitesmoke;
+    }
+
+    .tab-content > .tab-pane {
+      display: none;
+      margin-right: 0;
+    }
+
+    // The right-to-left rule above is more specific and needs its own reset.
+    .tab-content > .tab-pane:dir(rtl) {
+      margin-left: 0;
+    }
+
+    .tab-content > .active {
+      display: block;
+    }
+  }
+
+  input.search-bar {
+    max-width: $input-max-width;
+  }
+
+  .admin-table {
+    table, td, tr {
+      border-color: whitesmoke !important;
+    }
+    .dropdown {
+      position: static;
+    }
+    // An open menu stays as wide as its select.
+    .setting-select.dropdown {
+      position: relative;
+    }
+  }
+
+  .dropdown-item {
+    color: $muted;
+    &:hover {
+      color: var(--brand-color);
+    }
+    &:active {
+      background-color: white !important;
+    }
+  }
+
+  .dropdown-toggle::after {
+    display: none !important;
+  }
+
+  // Menus inside a scrolling table open inline (#5690); row menus are placed by Popper instead.
+  @include media-breakpoint-down(md) {
+    .table-responsive .dropdown-menu:not(.row-actions-menu) {
+      transform: none !important;
+    }
+  }
+}
+
+// Between lg and xl the recordings table has less room than on desktop: the Length column stays
+// on one line.
+#recordings-table {
+  @include media-breakpoint-between(lg, xl) {
+    th, td {
+      &:nth-child(2) {
+        white-space: nowrap;
+      }
+    }
+  }
+}
+
+.color-picker {
+  width: 200px;
+  min-height: 330px;
+
+  .react-colorful__hue {
+    border-radius: 0 !important;
+  }
+}
+
+.color-preview {
+  display: inline-block;
+  width: 50%;
+  height: 15px;
+}
+
+.popover-arrow {
+  display: none !important;
+}
+
+.room-limit{
+  width: 100px;
+}
+
+#edit-role-form {
+  .invalid-feedback{
+    width: 200px;
+  }
+}
+
+.role-badge {
+  background-color: whitesmoke !important;
+  height: 24px;
+  line-height: 18px;
+  color: gray;
+}
+
+.role-color-dot {
+  width: 10px;
+  height: 10px;
+  display: inline-block;
+  border-radius: 100%;
+}
+
+#role-breadcrumb {
+  height: 8px;
+  a {
+    color: $muted;
+    text-decoration: none !important;
+  }
+}
+
+#edit-role-form {
+  input {
+    max-width: $input-max-width;
+  }
+}
+
+#server-recordings {
+  .card {
+    box-shadow: none !important;
+  }
+}
+
+#list-empty {
+  svg {
+    padding-top: 2rem;
+  }
+}

@@ -1,146 +1,156 @@
-/* BigBlueButton open source conferencing system - http://www.bigbluebutton.org/.
-*
-* Copyright (c) 2018 BigBlueButton Inc. and by respective authors (see below).
-*
-* This program is free software; you can redistribute it and/or modify it under the
-* terms of the GNU Lesser General Public License as published by the Free Software
-* Foundation; either version 3.0 of the License, or (at your option) any later
-* version.
-*
-* BigBlueButton is distributed in the hope that it will be useful, but WITHOUT ANY
-* WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
-* PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
-*
-* You should have received a copy of the GNU Lesser General Public License along
-* with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
-*/
+// BigBlueButton open source conferencing system - http://www.bigbluebutton.org/.
+//
+// Copyright (c) 2022 BigBlueButton Inc. and by respective authors (see below).
+//
+// This program is free software; you can redistribute it and/or modify it under the
+// terms of the GNU Lesser General Public License as published by the Free Software
+// Foundation; either version 3.0 of the License, or (at your option) any later
+// version.
+//
+// Greenlight is distributed in the hope that it will be useful, but WITHOUT ANY
+// WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+// PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
+//
+// You should have received a copy of the GNU Lesser General Public License along
+// with Greenlight; if not, see <http://www.gnu.org/licenses/>.
 
-// Place all the styles related to the Rooms controller here.
-// They will automatically be included in application.css.
-// You can use Sass (SCSS) here: http://sass-lang.com/
+#room-card {
+  border: 2px solid transparent !important;
+  width: 305px;
 
-.start-button {
-  font-size: 26px !important;
-}
+  @include media-breakpoint-down(xxl) {
+    width: 261px;
+  }
 
-.thumbnail {
-  height: 60px !important;
-  width: auto;
-}
+  @include media-breakpoint-down(xl) {
+    width: 216px;
+  }
 
-.join-form {
-  font-size: 20px !important;
-}
+  @include media-breakpoint-down(md) {
+    width: 245px;
+  }
 
-.moderator-code-label {
-  margin-top: 150px !important;
-}
+  @include media-breakpoint-down(sm) {
+    min-width: 245px;
+    width: 100%;
+  }
 
-.home-indicator {
-  font-size: 22px !important;
-}
+  &:hover {
+    box-shadow: 0 0 10px rgba(33,33,33,.2) !important;
+  }
 
-.btn-del-room {
-  width: 70% !important;
-}
+  .room-icon {
+    width: 75px;
+    height: 75px;
+    background-color: var(--brand-color-light);
+  }
 
-.edit_hover_class a{
-  visibility: hidden;
-}
+  .card-body {
+    &:hover {
+      cursor: pointer;
+    }
+  }
 
-.edit_hover_class:hover a {
-  visibility: visible;
-}
+  .room-card-badges {
+    margin-bottom: auto;
+    margin-left: auto;
+  }
 
-#room-settings-dropdown-label {
-  vertical-align: middle;
-  padding-top: 12px;
-}
-
-.room-block {
-  &:not(.current) {
-    .stamp {
-      opacity: 0.5;
+  .card-footer {
+    svg {
+      &:hover {
+        color: var(--brand-color) !important;
+      }
     }
   }
 }
 
-#create-room-block {
-  border: 1px dashed lightgray;
+.tab-content {
+  padding: 0%;
+}
 
-  &:hover {
-    cursor: pointer;
-    background-color: rgba(0, 0, 0, 0.04);
+
+.room-settings-row {
+  line-height: 28px;
+}
+
+#room-settings {
+  // Two columns from md; below that they stack and the divider moves to the bottom.
+  .room-settings-general {
+    @include media-breakpoint-up(md) {
+      border-right: 2px solid var(--bs-border-color);
+    }
+
+    @include media-breakpoint-down(md) {
+      padding-bottom: 1rem;
+      border-bottom: 2px solid var(--bs-border-color);
+    }
+  }
+
+  .access-code-input {
+    position: relative;
+    button {
+      position: absolute;
+      right: 5px;
+      top: 0px;
+    }
   }
 }
 
-.allow-icon-click{
-  pointer-events: auto;
+// Room Online Badges
+.participants-badge {
+  background-color: whitesmoke !important;
+  color: gray;
+  height: 24px;
+
+  svg {
+    padding-bottom: 2px;
+  }
 }
 
-.cant-create-rooms-title{
-  align-items: center;
-  justify-content: center;
+.online-badge {
+  background-color: whitesmoke !important;
+  height: 24px;
+  line-height: 18px;
 }
 
-.avatar-xxxl{
-  width: 8rem;
-  height: 8rem;
-  line-height: 8rem;
-  max-width: 8rem;
-  margin-top: -6rem;
-  font-size: 5rem;
+.shared-badge {
+  background-color: whitesmoke !important;
+  height: 24px;
+  line-height: 18px;
+  font-weight: normal;
+  color: gray;
 }
 
-.bootstrap-select .dropdown-menu li.active small.text-muted{
-  color: #9aa0ac !important
+.blinking-green-dot {
+  animation: blinker 2s linear infinite;
+  width: 10px;
+  height: 10px;
+  display: inline-block;
+  border: 1px solid green;
+  background-color: green;
+  border-radius: 100%;
+}
+@keyframes blinker {
+  50% {
+    opacity: 0.6;
+  }
 }
 
-.not-saved {
-  color: grey;
-  background: rgba(0, 40, 100, 0.12);
+#rooms-list-empty {
+  svg {
+    padding-top: 2rem;
+  }
 }
 
-.dropdown-menu.show {
-  min-height: 0px !important;
+#dropdown-toggle {
+  min-width: 2px;
 }
 
-.remove-shared {
-  text-decoration: line-through;
-}
-
-.enabled-setting {
-  background: lightgray;
-  pointer-events: none;
-}
-
-#recording-table .edit_hover_class {
-  word-break: break-word;
-  white-space: normal;
-}
-
-#room-owner-name {
-  line-height: 12px;
-}
-
-.create-room-button {
-  width: 49%;
-}
-
-#presentation-upload-label {
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  padding-right: 75px;
-}
-
-#clear-room-search {
-  z-index: 9;
-  position: absolute;
-  right: 15px;
-  top: 8px;
-
-  &:hover {
-    cursor: pointer;
+// On phones the join button spans the card.
+.join-meeting-btn {
+  @include media-breakpoint-down(sm) {
+    float: none !important;
+    width: 100%;
   }
 }

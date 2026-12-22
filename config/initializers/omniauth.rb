@@ -1,89 +1,59 @@
+# BigBlueButton open source conferencing system - http://www.bigbluebutton.org/.
+#
+# Copyright (c) 2022 BigBlueButton Inc. and by respective authors (see below).
+#
+# This program is free software; you can redistribute it and/or modify it under the
+# terms of the GNU Lesser General Public License as published by the Free Software
+# Foundation; either version 3.0 of the License, or (at your option) any later
+# version.
+#
+# Greenlight is distributed in the hope that it will be useful, but WITHOUT ANY
+# WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+# PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
+#
+# You should have received a copy of the GNU Lesser General Public License along
+# with Greenlight; if not, see <http://www.gnu.org/licenses/>.
+
 # frozen_string_literal: true
 
-require 'office365'
-require 'omniauth_options'
-
-include OmniauthOptions
-
-# List of supported Omniauth providers.
-Rails.application.config.providers = []
-
-# Set which providers are configured.
-Rails.application.config.omniauth_bn_launcher = Rails.configuration.loadbalanced_configuration
-Rails.application.config.omniauth_ldap = ENV['LDAP_SERVER'].present? && ENV['LDAP_UID'].present? &&
-                                         ENV['LDAP_BASE'].present?
-Rails.application.config.omniauth_twitter = ENV['TWITTER_ID'].present? && ENV['TWITTER_SECRET'].present?
-Rails.application.config.omniauth_google = ENV['GOOGLE_OAUTH2_ID'].present? && ENV['GOOGLE_OAUTH2_SECRET'].present?
-Rails.application.config.omniauth_office365 = ENV['OFFICE365_KEY'].present? &&
-                                              ENV['OFFICE365_SECRET'].present?
-Rails.application.config.omniauth_openid_connect = ENV['OPENID_CONNECT_CLIENT_ID'].present? &&
-                                                   ENV['OPENID_CONNECT_CLIENT_SECRET'].present? &&
-                                                   ENV['OPENID_CONNECT_ISSUER'].present?
-
-SETUP_PROC = lambda do |env|
-  OmniauthOptions.omniauth_options env
-end
-
-OmniAuth.config.logger = Rails.logger
-
-# Setup the Omniauth middleware.
 Rails.application.config.middleware.use OmniAuth::Builder do
-  if Rails.configuration.omniauth_bn_launcher
-    provider :bn_launcher, client_id: ENV['CLIENT_ID'],
-      client_secret: ENV['CLIENT_SECRET'],
-      client_options: { site: ENV['BN_LAUNCHER_URI'] || ENV['BN_LAUNCHER_REDIRECT_URI'] },
-      setup: SETUP_PROC
-  else
-    Rails.application.config.providers << :ldap if Rails.configuration.omniauth_ldap
+  issuer = ENV.fetch('OPENID_CONNECT_ISSUER', '')
+  lb = ENV.fetch('LOADBALANCER_ENDPOINT', '')
 
-    if Rails.configuration.omniauth_twitter
-      Rails.application.config.providers << :twitter
+  if lb.present?
+    provider :openid_connect, setup: lambda { |env|
+      request = Rack::Request.new(env)
+      current_provider = request.params['current_provider'] || request.host&.split('.')&.first
+      tenant = Tenant.find_by(name: current_provider)
+      secret = tenant&.client_secret
 
-      provider :twitter, ENV['TWITTER_ID'], ENV['TWITTER_SECRET']
-    end
-    if Rails.configuration.omniauth_google
-      Rails.application.config.providers << :google
+      issuer_url = File.join issuer.to_s, "/#{current_provider}"
 
-      redirect = ENV['OAUTH2_REDIRECT'].present? ? File.join(ENV['OAUTH2_REDIRECT'], "auth", "google", "callback") : nil
-
-      provider :google_oauth2, ENV['GOOGLE_OAUTH2_ID'], ENV['GOOGLE_OAUTH2_SECRET'],
-        scope: %w(profile email),
-        access_type: 'online',
-        name: 'google',
-        redirect_uri: redirect,
-        setup: SETUP_PROC
-    end
-    if Rails.configuration.omniauth_office365
-      Rails.application.config.providers << :office365
-
-      redirect = ENV['OAUTH2_REDIRECT'].present? ? File.join(ENV['OAUTH2_REDIRECT'], "auth", "office365", "callback") : nil
-
-      provider :office365, ENV['OFFICE365_KEY'], ENV['OFFICE365_SECRET'],
-        redirect_uri: redirect,
-        setup: SETUP_PROC
-    end
-    if Rails.configuration.omniauth_openid_connect
-      Rails.application.config.providers << :openid_connect
-
-      redirect = ENV['OAUTH2_REDIRECT'].present? ? File.join(ENV['OAUTH2_REDIRECT'], "auth", "openid_connect", "callback") : nil
-
-      provider :openid_connect,
-        issuer: ENV["OPENID_CONNECT_ISSUER"],
-        discovery: true,
-        scope: [:email, :profile],
-        response_type: :code,
-        uid_field: ENV["OPENID_CONNECT_UID_FIELD"] || "preferred_username",
-        client_options: {
-          identifier: ENV['OPENID_CONNECT_CLIENT_ID'],
-          secret: ENV['OPENID_CONNECT_CLIENT_SECRET'],
-          redirect_uri: redirect
-        },
-        setup: SETUP_PROC
-    end
+      env['omniauth.strategy'].options[:issuer] = issuer_url
+      env['omniauth.strategy'].options[:scope] = %i[openid email profile]
+      env['omniauth.strategy'].options[:uid_field] = ENV.fetch('OPENID_CONNECT_UID_FIELD', 'sub')
+      env['omniauth.strategy'].options[:discovery] = true
+      env['omniauth.strategy'].options[:client_options].identifier = ENV.fetch('OPENID_CONNECT_CLIENT_ID')
+      env['omniauth.strategy'].options[:client_options].secret = secret
+      env['omniauth.strategy'].options[:client_options].redirect_uri = File.join(
+        File.join('https://', "#{current_provider}.#{ENV.fetch('OPENID_CONNECT_REDIRECT', '')}", 'auth', 'openid_connect', 'callback')
+      )
+      env['omniauth.strategy'].options[:client_options].authorization_endpoint = File.join(issuer_url, 'protocol', 'openid-connect', 'auth')
+      env['omniauth.strategy'].options[:client_options].token_endpoint = File.join(issuer_url, 'protocol', 'openid-connect', 'token')
+      env['omniauth.strategy'].options[:client_options].userinfo_endpoint = File.join(issuer_url, 'protocol', 'openid-connect', 'userinfo')
+      env['omniauth.strategy'].options[:client_options].jwks_uri = File.join(issuer_url, 'protocol', 'openid-connect', 'certs')
+      env['omniauth.strategy'].options[:client_options].end_session_endpoint = File.join(issuer_url, 'protocol', 'openid-connect', 'logout')
+    }
+  elsif issuer.present?
+    provider :openid_connect,
+             issuer:,
+             scope: %i[openid email profile],
+             uid_field: ENV.fetch('OPENID_CONNECT_UID_FIELD', 'sub'),
+             discovery: true,
+             client_options: {
+               identifier: ENV.fetch('OPENID_CONNECT_CLIENT_ID'),
+               secret: ENV.fetch('OPENID_CONNECT_CLIENT_SECRET'),
+               redirect_uri: File.join(ENV.fetch('OPENID_CONNECT_REDIRECT', ''), 'auth', 'openid_connect', 'callback')
+             }
   end
 end
-
-# Redirect back to login in development mode.
-OmniAuth.config.on_failure = proc { |env|
-  OmniAuth::FailureEndpoint.new(env).redirect_to_failure
-}

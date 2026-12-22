@@ -1,32 +1,39 @@
-# frozen_string_literal: true
-
 # BigBlueButton open source conferencing system - http://www.bigbluebutton.org/.
 #
-# Copyright (c) 2018 BigBlueButton Inc. and by respective authors (see below).
+# Copyright (c) 2022 BigBlueButton Inc. and by respective authors (see below).
 #
 # This program is free software; you can redistribute it and/or modify it under the
 # terms of the GNU Lesser General Public License as published by the Free Software
 # Foundation; either version 3.0 of the License, or (at your option) any later
 # version.
 #
-# BigBlueButton is distributed in the hope that it will be useful, but WITHOUT ANY
+# Greenlight is distributed in the hope that it will be useful, but WITHOUT ANY
 # WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
 # PARTICULAR PURPOSE. See the GNU Lesser General Public License for more details.
 #
 # You should have received a copy of the GNU Lesser General Public License along
-# with BigBlueButton; if not, see <http://www.gnu.org/licenses/>.
+# with Greenlight; if not, see <http://www.gnu.org/licenses/>.
+
+# frozen_string_literal: true
 
 class Invitation < ApplicationRecord
-  has_secure_token :invite_token
+  INVITATION_VALIDITY_PERIOD = 7.days
 
-  scope :valid, -> { where(updated_at: (Time.now - 48.hours)..Time.now) }
+  has_secure_token :token
 
-  def self.admins_search(string)
-    return all if string.blank?
+  validates :email, presence: true, uniqueness: { scope: :provider }
+  validates :provider, presence: true
+  validates :token, uniqueness: true
 
-    search_query = "email LIKE :search"
+  scope :unexpired, -> { where('invitations.updated_at > ?', INVITATION_VALIDITY_PERIOD.ago) }
 
-    search_param = "%#{sanitize_sql_like(string)}%"
-    where(search_query, search: search_param)
+  def expired?
+    updated_at <= INVITATION_VALIDITY_PERIOD.ago
+  end
+
+  def self.search(input)
+    return where('email ILIKE ?', "%#{input}%") if input
+
+    all
   end
 end
