@@ -19,15 +19,15 @@
 class PopulateSiteSettings < ActiveRecord::Migration[7.0]
   def up
     image_path = begin
-      ActionController::Base.helpers.image_path('bbb_logo.png')
+      ActionController::Base.helpers.image_path('nairuby_logo.png')
     rescue StandardError
-      'https://github.com/bigbluebutton/greenlight/blob/master/app/assets/images/bbb_logo.png'
+      'https://raw.githubusercontent.com/nairuby/nairuby.org/master/assets/images/logo_64x64.png'
     end
 
     SiteSetting.create! [
-      { setting: Setting.find_by(name: 'PrimaryColor'), value: '#467fcf', provider: 'greenlight' },
-      { setting: Setting.find_by(name: 'PrimaryColorLight'), value: '#e8eff9', provider: 'greenlight' },
-      { setting: Setting.find_by(name: 'PrimaryColorDark'), value: '#316cbe', provider: 'greenlight' },
+      { setting: Setting.find_by(name: 'PrimaryColor'), value: '#E74141', provider: 'greenlight' },
+      { setting: Setting.find_by(name: 'PrimaryColorLight'), value: '#FFF5E8', provider: 'greenlight' },
+      { setting: Setting.find_by(name: 'PrimaryColorDark'), value: '#743C00', provider: 'greenlight' },
       { setting: Setting.find_by(name: 'BrandingImage'),
         value: image_path,
         provider: 'greenlight' },

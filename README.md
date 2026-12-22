@@ -14,6 +14,22 @@ Interested? Try Greenlight v3 out on our [demo server](https://demo.bigbluebutto
 
 To install and configure Greenlight v3, please follow the instructions [here](https://docs.bigbluebutton.org/greenlight/v3/install).
 
+### Installing this fork (NaiRuby)
+
+This fork adds NaiRuby branding (colours, logo, landing page text) and limits regular users to 5 rooms each. It needs an existing BigBlueButton server and Docker.
+
+```bash
+git clone https://github.com/nairuby/greenlight greenlight-v3
+cd greenlight-v3
+cp sample.env .env
+# Fill in .env, and set POSTGRES_PASSWORD in docker-compose.yml to match DATABASE_URL
+docker compose up -d --build
+```
+
+The branding and room limit are defaults written when the database is first created. On an existing v3 installation, change them in the administrator panel instead.
+
+Greenlight v3 uses a different database from v2. To move an existing v2 installation, follow the [migration guide](https://docs.bigbluebutton.org/greenlight/v3/migration) before switching over.
+
 ## Source Code & Contributing
 
 We invite you to build upon Greenlight and help make it better. See [Contributing to BigBlueButton](http://docs.bigbluebutton.org/support/faq.html#contributing-to-bigbluebutton).

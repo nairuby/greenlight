@@ -108,9 +108,11 @@ export default function HomePage() {
       <Row className="wide-white">
         <Col lg={10}>
           <div id="homepage-hero">
-            <h1 className="my-4"> {t('homepage.welcome_bbb')} </h1>
+            <h1 className="my-4">Welcome to the African Ruby Community</h1>
             <p className="text-muted fs-5">
-              {t('homepage.bigbluebutton_description')}
+              This site runs on <a href="https://bigbluebutton.org">BigBlueButton</a> and has
+              a <a href="https://rubyonrails.org/">Rails</a> powered
+              frontend, <a href="https://github.com/bigbluebutton/greenlight">Greenlight</a>.
             </p>
             <p className="text-muted fs-5">
               {t('homepage.greenlight_description')}

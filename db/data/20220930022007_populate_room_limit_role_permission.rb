@@ -31,7 +31,7 @@ class PopulateRoomLimitRolePermission < ActiveRecord::Migration[7.0]
     RolePermission.create! [
 
       { role: admin, permission: room_limit, value: '100' },
-      { role: user, permission: room_limit, value: '100' },
+      { role: user, permission: room_limit, value: '5' },
       { role: guest, permission: room_limit, value: '100' }
     ]
   end

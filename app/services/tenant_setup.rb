@@ -39,11 +39,11 @@ class TenantSetup
 
   def create_site_settings
     SiteSetting.create! [
-      { setting: Setting.find_by(name: 'PrimaryColor'), value: '#467fcf', provider: @provider },
-      { setting: Setting.find_by(name: 'PrimaryColorLight'), value: '#e8eff9', provider: @provider },
-      { setting: Setting.find_by(name: 'PrimaryColorDark'), value: '#316cbe', provider: @provider },
+      { setting: Setting.find_by(name: 'PrimaryColor'), value: '#E74141', provider: @provider },
+      { setting: Setting.find_by(name: 'PrimaryColorLight'), value: '#FFF5E8', provider: @provider },
+      { setting: Setting.find_by(name: 'PrimaryColorDark'), value: '#743C00', provider: @provider },
       { setting: Setting.find_by(name: 'BrandingImage'),
-        value: ActionController::Base.helpers.image_path('bbb_logo.png'),
+        value: ActionController::Base.helpers.image_path('nairuby_logo.png'),
         provider: @provider },
       { setting: Setting.find_by(name: 'Terms'), value: '', provider: @provider },
       { setting: Setting.find_by(name: 'PrivacyPolicy'), value: '', provider: @provider },
@@ -113,7 +113,7 @@ class TenantSetup
       { role: user, permission: manage_roles, value: 'false' },
       { role: user, permission: shared_list, value: 'true' },
       { role: user, permission: can_record, value: 'true' },
-      { role: user, permission: room_limit, value: '100' },
+      { role: user, permission: room_limit, value: '5' },
       { role: user, permission: access_to_visbilities, value: Recording::VISIBILITIES.values },
 
       { role: guest, permission: create_room, value: 'false' },
